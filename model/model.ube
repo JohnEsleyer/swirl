@@ -1,0 +1,78 @@
+package model
+
+import "../http" as http
+import "../json" as json
+import "std/strings" as str
+
+pub struct FieldError {
+    pub field: string,
+    pub message: string
+}
+
+pub struct ValidationErrors {
+    pub errors: []FieldError
+}
+
+pub trait Validatable {
+    fn validate() -> ValidationErrors
+}
+
+pub fn validation_new() -> ValidationErrors {
+    return ValidationErrors { errors: []FieldError {} }
+}
+
+pub fn(mut v ValidationErrors) add(field: string, message: string) {
+    v.errors.push(FieldError { field: move field, message: move message })
+}
+
+pub fn(view v ValidationErrors) is_valid() -> bool {
+    return v.errors.len == 0
+}
+
+pub fn(mut v ValidationErrors) require_non_empty(view field: string, view val: string) {
+    let trimmed = str::str_trim(http::clone_str(val))
+    if trimmed.len == 0 {
+        v.add(http::clone_str(field), "must not be empty")
+    }
+}
+
+pub fn(mut v ValidationErrors) min_len(view field: string, view val: string, min: i32) {
+    if val.len < min {
+        v.add(http::clone_str(field), f"must be at least {min} characters")
+    }
+}
+
+pub fn(mut v ValidationErrors) max_len(view field: string, view val: string, max: i32) {
+    if val.len > max {
+        v.add(http::clone_str(field), f"must be at most {max} characters")
+    }
+}
+
+pub fn(mut v ValidationErrors) require_email(view field: string, view val: string) {
+    let at_idx = str::str_index_of(http::clone_str(val), "@")
+    let dot_idx = str::str_index_of(http::clone_str(val), ".")
+    if at_idx <= 0 || dot_idx <= at_idx + 1 || dot_idx >= val.len - 1 {
+        v.add(http::clone_str(field), "must be a valid email address")
+    }
+}
+
+pub fn(mut v ValidationErrors) require_range(view field: string, val: i32, lo: i32, hi: i32) {
+    if val < lo || val > hi {
+        v.add(http::clone_str(field), f"must be between {lo} and {hi}")
+    }
+}
+
+pub fn(view v ValidationErrors) to_json_string() -> string {
+    let mut items = []json::Value {}
+    let mut i = 0
+    while i < v.errors.len {
+        let mut entry = []json::Entry {}
+        entry.push(json::Entry { key: "field", val: json::str_value(http::clone_str(v.errors[i].field)) })
+        entry.push(json::Entry { key: "message", val: json::str_value(http::clone_str(v.errors[i].message)) })
+        items.push(json::object(move entry))
+        i += 1
+    }
+    let mut root = []json::Entry {}
+    root.push(json::Entry { key: "errors", val: json::array(move items) })
+    return json::stringify(json::object(move root))
+}

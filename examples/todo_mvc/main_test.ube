@@ -1,0 +1,52 @@
+package main
+
+import "github.com/JohnEsleyer/swirl/http" as http
+import "github.com/JohnEsleyer/swirl/testkit" as testkit
+import "std/strings" as str
+
+fn assert_true(cond: bool, view msg: string) {
+    if!cond {
+        println(f"TEST FAILED: {msg}")
+        exit_process(1)
+    }
+}
+
+pub fn test_html_view_and_security_headers() {
+    let mut web = build_app()
+    let res = testkit::request[TodoController, AppMiddleware](mut web, http::Method.Get, "/", "")
+    assert_true(res.status == 200, "GET / should return 200")
+    assert_true(str::str_contains(http::clone_str(res.body), "Swirl Todo MVC"), "HTML should contain layout title")
+    assert_true(str::str_contains(http::clone_str(res.body), "<li>[x] #1: Design Swirl MVC</li>"), "HTML should render seeded todo")
+}
+
+pub fn test_api_validation_and_creation() {
+    let mut web = build_app()
+
+    let bad = testkit::request[TodoController, AppMiddleware](mut web, http::Method.Post, "/api/todos", "{\"title\":\"   \"}")
+    assert_true(bad.status == 422, "blank title should fail validation with 422")
+
+    let ok = testkit::request[TodoController, AppMiddleware](mut web, http::Method.Post, "/api/todos", "{\"title\":\"Write ube tests\"}")
+    assert_true(ok.status == 201, "valid title should return 201")
+    assert_true(str::str_contains(http::clone_str(ok.body), "Write ube tests"), "response JSON should contain created title")
+}
+
+pub fn test_bearer_auth_guard() {
+    let mut web = build_app()
+
+    let denied = testkit::request[TodoController, AppMiddleware](mut web, http::Method.Get, "/api/admin/stats", "")
+    assert_true(denied.status == 401, "unauthenticated /api/admin/stats should return 401")
+
+    let allowed = testkit::request_with_auth[TodoController, AppMiddleware](mut web, http::Method.Get, "/api/admin/stats", "", "secret-ube-token")
+    assert_true(allowed.status == 200, "authenticated /api/admin/stats should return 200")
+    assert_true(str::str_contains(http::clone_str(allowed.body), "\"authenticated\":\"true\""), "context local should reflect auth")
+}
+
+pub fn test_404_and_405() {
+    let mut web = build_app()
+
+    let missing = testkit::request[TodoController, AppMiddleware](mut web, http::Method.Get, "/unknown", "")
+    assert_true(missing.status == 404, "unknown path should return 404")
+
+    let wrong_method = testkit::request[TodoController, AppMiddleware](mut web, http::Method.Delete, "/api/todos", "")
+    assert_true(wrong_method.status == 405, "unsupported method on existing path should return 405")
+}

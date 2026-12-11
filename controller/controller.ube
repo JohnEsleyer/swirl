@@ -1,0 +1,79 @@
+package controller
+
+import "../http" as http
+import "../router" as router
+import "../model" as model
+import "../view" as views
+import "../json" as json
+
+pub fn param_i32(view ctx: router::Context, view name: string) -> i32 ! string {
+    let raw = ctx.param(name) or_else ""
+    if raw.len == 0 {
+        return error(f"missing route parameter '{name}'")
+    }
+    return parse_decimal_i32(raw)
+}
+
+fn parse_decimal_i32(view s: string) -> i32 ! string {
+    if s.len == 0 {
+        return error("empty integer")
+    }
+    let mut i = 0
+    let mut negative = false
+    if s[0] == 45 { // '-'
+        negative = true
+        i = 1
+    }
+    if i >= s.len {
+        return error("invalid integer")
+    }
+    let mut n = 0
+    while i < s.len {
+        let c = s[i]as i32
+        if c < 48 || c > 57 {
+            return error(f"invalid integer: {s}")
+        }
+        n = n * 10 + (c - 48)
+        i += 1
+    }
+    if negative {
+        return-n
+    }
+    return n
+}
+
+pub fn param_str(view ctx: router::Context, view name: string) -> string ! string {
+    if let val = ctx.param(name) {
+        return val
+    }
+    return error(f"missing route parameter '{name}'")
+}
+
+pub fn json_field_str(obj: json::Value, view field: string) -> string ! string {
+    if let v = json::get(obj, http::clone_str(field)) {
+        if let s = json::as_string(v) {
+            return s
+        }
+    }
+    return error(f"missing or non-string field '{field}'")
+}
+
+pub fn ok_json(val: json::Value) -> http::Response {
+    return http::json_raw(200, json::stringify(val))
+}
+
+pub fn created_json(val: json::Value) -> http::Response {
+    return http::json_raw(201, json::stringify(val))
+}
+
+pub fn validation_failed(view errs: model::ValidationErrors) -> http::Response {
+    return http::json_raw(422, errs.to_json_string())
+}
+
+pub fn render_html(view tmpl: string, view data: views::ViewData) -> http::Response {
+    return http::html(200, views::render_template(tmpl, data))
+}
+
+pub fn render_layout(view layout: string, view tmpl: string, mut data: views::ViewData) -> http::Response {
+    return http::html(200, views::render_with_layout(layout, tmpl, mut data))
+}

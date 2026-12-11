@@ -1,0 +1,9 @@
+package swirl
+
+pub fn version() -> string {
+    return "0.1.0"
+}
+
+pub fn banner() -> string {
+    return "Swirl MVC Framework for Ube (WASI 0.2)"
+}

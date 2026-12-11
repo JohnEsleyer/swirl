@@ -1,0 +1,140 @@
+package middleware
+
+import "../http" as http
+import "../router" as router
+import "std/strings" as str
+
+// ---------------------------------------------------------------------------
+// 1. Structured Request Logger
+// ---------------------------------------------------------------------------
+
+pub struct Logger {
+    pub prefix: string
+}
+
+pub fn logger(prefix: string) -> Logger {
+    return Logger { prefix: move prefix }
+}
+
+pub fn(view l Logger) before(mut ctx: router::Context) -> http::Response? {
+    return none
+}
+
+// line formats one structured log entry. Kept separate from `after` because
+// host console writes inside middleware hooks trigger a Wasm codegen bug in
+// the current Ube compiler; callers can emit this line outside the dispatch
+// stack (for example after `App.handle_raw_http` returns).
+
+pub fn(view l Logger) line(view ctx: router::Context, view res: http::Response) -> string {
+    let ms = ctx.elapsed_ms()
+    let mut sb = StringBuilder.new(64)
+    sb.append_char(91)
+    sb.append_str(http::clone_str(l.prefix))
+    sb.append_str("] ")
+    sb.append_str(http::method_to_string(ctx.req.method))
+    sb.append_char(32)
+    sb.append_str(http::clone_str(ctx.req.path))
+    sb.append_str(" -> ")
+    sb.append_int(res.status)
+    sb.append_str(" (")
+    sb.append_int(ms as i32)
+    sb.append_str("ms)")
+    return sb.to_string()
+}
+
+pub fn(view l Logger) after(view ctx: router::Context, view res: http::Response) -> http::Response {
+    return http::clone_response(res)
+}
+
+// ---------------------------------------------------------------------------
+// 2. CORS Middleware
+// ---------------------------------------------------------------------------
+
+pub struct Cors {
+    pub allow_origin: string,
+    pub allow_methods: string,
+    pub allow_headers: string
+}
+
+pub fn cors_default() -> Cors {
+    return Cors {
+        allow_origin: "*",
+        allow_methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        allow_headers: "Content-Type, Authorization"
+    }
+}
+
+pub fn(view c Cors) before(mut ctx: router::Context) -> http::Response? {
+    if http::method_eq(ctx.req.method, http::Method.Options) {
+        let mut res = http::no_content()
+        res.set_header("Access-Control-Allow-Origin", http::clone_str(c.allow_origin))
+        res.set_header("Access-Control-Allow-Methods", http::clone_str(c.allow_methods))
+        res.set_header("Access-Control-Allow-Headers", http::clone_str(c.allow_headers))
+        return res
+    }
+    return none
+}
+
+pub fn(view c Cors) after(view ctx: router::Context, view res: http::Response) -> http::Response {
+    let mut out = http::clone_response(res)
+    out.set_header("Access-Control-Allow-Origin", http::clone_str(c.allow_origin))
+    out.set_header("Access-Control-Allow-Methods", http::clone_str(c.allow_methods))
+    out.set_header("Access-Control-Allow-Headers", http::clone_str(c.allow_headers))
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// 3. Security Headers Middleware
+// ---------------------------------------------------------------------------
+
+pub struct SecurityHeaders {
+    pub frame_options: string
+}
+
+pub fn security_headers() -> SecurityHeaders {
+    return SecurityHeaders { frame_options: "DENY" }
+}
+
+pub fn(view s SecurityHeaders) before(mut ctx: router::Context) -> http::Response? {
+    return none
+}
+
+pub fn(view s SecurityHeaders) after(view ctx: router::Context, view res: http::Response) -> http::Response {
+    let mut out = http::clone_response(res)
+    out.set_header("X-Content-Type-Options", "nosniff")
+    out.set_header("X-Frame-Options", http::clone_str(s.frame_options))
+    return out
+}
+
+// ---------------------------------------------------------------------------
+// 4. Bearer Auth Guard (protects paths matching protected_prefix)
+// ---------------------------------------------------------------------------
+
+pub struct BearerAuth {
+    pub protected_prefix: string,
+    pub expected_token: string
+}
+
+pub fn bearer_auth(protected_prefix: string, expected_token: string) -> BearerAuth {
+    return BearerAuth {
+        protected_prefix: move protected_prefix,
+        expected_token: move expected_token
+    }
+}
+
+pub fn(view b BearerAuth) before(mut ctx: router::Context) -> http::Response? {
+    if!str::str_starts_with(http::clone_str(ctx.req.path), http::clone_str(b.protected_prefix)) {
+        return none
+    }
+    let auth = ctx.header("authorization") or_else ""
+    let want = f"Bearer {b.expected_token}"
+    if auth != want {
+        return http::unauthorized("missing or invalid bearer token")
+    }
+    ctx.set_local("authenticated", "true")
+    return none
+}
+
+pub fn(view b BearerAuth) after(view ctx: router::Context, view res: http::Response) -> http::Response {
+    return http::clone_response(res)
+}

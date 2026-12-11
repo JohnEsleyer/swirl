@@ -1,0 +1,109 @@
+package router
+
+import "../http" as http
+import "../json" as json
+import "std/time" as time
+
+pub struct Context {
+    pub req: http::Request,
+    pub params: []http::Param,
+    pub query: []http::Param,
+    pub locals: []http::Param,
+    pub start_ns: i64
+}
+
+pub fn context_new(req: http::Request, view params: []http::Param) -> Context {
+    let mut owned_params = []http::Param {}
+    let mut i = 0
+    while i < params.len {
+        owned_params.push(http::Param {
+            key: http::clone_str(params[i].key),
+            value: http::clone_str(params[i].value)
+    })
+        i += 1
+    }
+    let query = http::parse_kv_pairs(http::clone_str(req.raw_query))
+    return Context {
+        req: move req,
+        params: move owned_params,
+        query: move query,
+        locals: []http::Param {},
+        start_ns: time_now_ns()
+    }
+}
+
+pub fn(view c Context) param(view key: string) -> string? {
+    let mut i = 0
+    while i < c.params.len {
+        if c.params[i].key == key {
+            return http::clone_str(c.params[i].value)
+        }
+        i += 1
+    }
+    return none
+}
+
+pub fn(view c Context) query_param(view key: string) -> string? {
+    let mut i = 0
+    while i < c.query.len {
+        if c.query[i].key == key {
+            return http::clone_str(c.query[i].value)
+        }
+        i += 1
+    }
+    return none
+}
+
+pub fn(view c Context) form_param(view key: string) -> string? {
+    let pairs = http::parse_kv_pairs(http::clone_str(c.req.body))
+    let mut i = 0
+    while i < pairs.len {
+        if pairs[i].key == key {
+            return http::clone_str(pairs[i].value)
+        }
+        i += 1
+    }
+    return none
+}
+
+pub fn(view c Context) header(view name: string) -> string? {
+    return c.req.get_header(name)
+}
+
+pub fn(mut c Context) set_local(key: string, value: string) {
+    let mut i = 0
+    while i < c.locals.len {
+        if c.locals[i].key == key {
+            c.locals[i].value = http::clone_str(value)
+            return
+        }
+        i += 1
+    }
+    c.locals.push(http::Param { key: move key, value: move value })
+}
+
+pub fn(view c Context) local(view key: string) -> string? {
+    let mut i = 0
+    while i < c.locals.len {
+        if c.locals[i].key == key {
+            return http::clone_str(c.locals[i].value)
+        }
+        i += 1
+    }
+    return none
+}
+
+pub fn(view c Context) json() -> json::Value ! string {
+    if c.req.body.len == 0 {
+        return error("empty request body")
+    }
+    return json::parse(http::clone_str(c.req.body))
+}
+
+pub fn(view c Context) elapsed_ms() -> i64 {
+    let diff = time_now_ns() - c.start_ns
+    if diff < 0 {
+        return 0
+    }
+    return diff / 1000000
+}

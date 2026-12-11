@@ -1,0 +1,165 @@
+package http
+
+import "std/strings" as str
+
+fn hex_val(b: u8) -> i32 {
+    let c = b as i32
+    if c >= 48 && c <= 57 { return c - 48 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    return-1
+}
+
+pub fn url_decode(view s: string) -> string {
+    let mut sb = StringBuilder.new(s.len)
+    let mut i = 0
+    while i < s.len {
+        let b = s[i]as i32
+        if b == 43 { // '+'
+            sb.append_char(32)
+            i += 1
+        } else if b == 37 && i + 2 < s.len { // '%XX'
+            let hi = hex_val(s[i + 1])
+            let lo = hex_val(s[i + 2])
+            if hi >= 0 && lo >= 0 {
+                sb.append_char( (hi << 4) | lo)
+                i += 3
+            } else {
+                sb.append_char(b)
+                i += 1
+            }
+        } else {
+            sb.append_char(b)
+            i += 1
+        }
+    }
+    return sb.to_string()
+}
+
+pub fn parse_kv_pairs(view raw: string) -> []Param {
+    let mut out = []Param {}
+    if raw.len == 0 {
+        return out
+    }
+    let parts = str::str_split(clone_str(raw), "&")
+    let mut i = 0
+    while i < parts.len {
+        let item = clone_str(parts[i])
+        if item.len > 0 {
+            let eq = str::str_index_of(clone_str(item), "=")
+            if eq >= 0 {
+                let k = url_decode(item[0: eq])
+                let v = url_decode(item[eq + 1: item.len])
+                out.push(Param { key: move k, value: move v })
+            } else {
+                let k = url_decode(item)
+                out.push(Param { key: move k, value: "" })
+            }
+        }
+        i += 1
+    }
+    return out
+}
+
+pub fn split_target(view target: string) -> []string {
+    let q_idx = str::str_index_of(clone_str(target), "?")
+    let mut out = []string {}
+    if q_idx < 0 {
+        out.push(clone_str(target))
+        out.push("")
+    } else {
+        out.push(clone_str(target[0: q_idx]))
+        out.push(clone_str(target[q_idx + 1: target.len]))
+    }
+    return out
+}
+
+pub fn parse_request(view raw: string) -> Request ! string {
+    let sep = str::str_index_of(clone_str(raw), "\r\n\r\n")
+    let mut head_str = clone_str(raw)
+    let mut body_str = ""
+    let mut body_start =-1
+
+    if sep >= 0 {
+        head_str = clone_str(raw[0: sep])
+        body_start = sep + 4
+    } else {
+        let lf_sep = str::str_index_of(clone_str(raw), "\n\n")
+        if lf_sep >= 0 {
+            head_str = clone_str(raw[0: lf_sep])
+            body_start = lf_sep + 2
+        }
+    }
+    if body_start >= 0 && body_start <= raw.len {
+        body_str = clone_str(raw[body_start: raw.len])
+    }
+
+    let lines = str::str_split(move head_str, "\n")
+    if lines.len == 0 {
+        return error("empty HTTP request")
+    }
+
+    let req_line = str::str_trim(clone_str(lines[0]))
+    let req_parts = str::str_split(move req_line, " ")
+    if req_parts.len < 2 {
+        return error("malformed HTTP request line")
+    }
+
+    let method = parse_method(req_parts[0])?
+    let split = split_target(req_parts[1])
+    let path = clone_str(split[0])
+    let query = clone_str(split[1])
+
+    let mut headers = []Header {}
+    let mut i = 1
+    while i < lines.len {
+        let line = str::str_trim(clone_str(lines[i]))
+        if line.len > 0 {
+            let colon = str::str_index_of(clone_str(line), ":")
+            if colon > 0 {
+                let h_name = str::str_trim(clone_str(line[0: colon]))
+                let h_val = str::str_trim(clone_str(line[colon + 1: line.len]))
+                headers.push(Header { name: move h_name, value: move h_val })
+            }
+        }
+        i += 1
+    }
+
+    return Request {
+        method: move method,
+        path: move path,
+        raw_query: move query,
+        headers: move headers,
+        body: move body_str
+    }
+}
+
+pub fn serialize_response(view res: Response) -> string {
+    let mut sb = StringBuilder.new(256 + res.body.len)
+    sb.append_str("HTTP/1.1 ")
+    sb.append_int(res.status)
+    sb.append_str(" ")
+    sb.append_str(status_text(res.status))
+    sb.append_str("\r\n")
+
+    sb.append_str("Content-Type: ")
+    sb.append_str(clone_str(res.content_type))
+    sb.append_str("\r\n")
+
+    sb.append_str("Content-Length: ")
+    sb.append_int(res.body.len)
+    sb.append_str("\r\n")
+
+    let mut i = 0
+    while i < res.headers.len {
+        sb.append_str(clone_str(res.headers[i].name))
+        sb.append_str(": ")
+        sb.append_str(clone_str(res.headers[i].value))
+        sb.append_str("\r\n")
+        i += 1
+    }
+
+    sb.append_str("Connection: close\r\n\r\n")
+    sb.append_str(clone_str(res.body))
+    return sb.to_string()
+}

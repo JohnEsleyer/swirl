@@ -1,0 +1,50 @@
+package http
+
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Options,
+    Head
+}
+
+pub fn method_code(view m: Method) -> i32 {
+    match m {
+        Get => { return 0 }
+        Post => { return 1 }
+        Put => { return 2 }
+        Patch => { return 3 }
+        Delete => { return 4 }
+        Options => { return 5 }
+        Head => { return 6 }
+    }
+}
+
+pub fn method_eq(view a: Method, view b: Method) -> bool {
+    return method_code(a) == method_code(b)
+}
+
+pub fn method_to_string(view m: Method) -> string {
+    match m {
+        Get => { return "GET" }
+        Post => { return "POST" }
+        Put => { return "PUT" }
+        Patch => { return "PATCH" }
+        Delete => { return "DELETE" }
+        Options => { return "OPTIONS" }
+        Head => { return "HEAD" }
+    }
+}
+
+pub fn parse_method(view s: string) -> Method ! string {
+    if s == "GET" || s == "get" { return Method.Get }
+    if s == "POST" || s == "post" { return Method.Post }
+    if s == "PUT" || s == "put" { return Method.Put }
+    if s == "PATCH" || s == "patch" { return Method.Patch }
+    if s == "DELETE" || s == "delete" { return Method.Delete }
+    if s == "OPTIONS" || s == "options" { return Method.Options }
+    if s == "HEAD" || s == "head" { return Method.Head }
+    return error(f"unsupported HTTP method: {s}")
+}

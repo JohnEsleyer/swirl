@@ -1,0 +1,25 @@
+package views
+
+fn assert_true(cond: bool, view msg: string) {
+    if!cond {
+        println(f"ASSERTION FAILED: {msg}")
+        exit_process(1)
+    }
+}
+
+pub fn test_render_escaped_and_trailing_text() {
+    let mut data = data_new()
+    data.set("title", "<b>Swirl</b>")
+    let out = render_template("<h1>{{title}}</h1><footer>done</footer>", data)
+    assert_true(out == "<h1>&lt;b&gt;Swirl&lt;/b&gt;</h1><footer>done</footer>", "should escape values and keep trailing text")
+}
+
+pub fn test_render_raw_content_and_layout() {
+    let mut data = data_new()
+    data.set("title", "Todo")
+    data.set("items", "<li>one</li>")
+    let inner = render_template("<ul>{{{items}}}</ul>", data)
+    data.set("content", move inner)
+    let out = render_template("<title>{{title}}</title><main>{{{content}}}</main>", data)
+    assert_true(out == "<title>Todo</title><main><ul><li>one</li></ul></main>", "should interpolate raw content into layout")
+}

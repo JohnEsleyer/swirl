@@ -1,0 +1,36 @@
+package testkit
+
+import "../http" as http
+import "../app" as app
+
+pub fn request[H, M](mut a: app::App[H, M], method: http::Method, path: string, body: string) -> http::Response {
+    let split = http::split_target(path)
+    let req = http::Request {
+        method: move method,
+        path: http::clone_str(split[0]),
+        raw_query: http::clone_str(split[1]),
+        headers: []http::Header {},
+        body: move body
+    }
+    return a.dispatch(move req)
+}
+
+pub fn request_with_auth[H, M](
+mut a: app::App[H, M],
+method: http::Method,
+path: string,
+body: string,
+token: string
+) -> http::Response {
+    let split = http::split_target(path)
+    let mut headers = []http::Header {}
+    headers.push(http::Header { name: "Authorization", value: f"Bearer {token}" })
+    let req = http::Request {
+        method: move method,
+        path: http::clone_str(split[0]),
+        raw_query: http::clone_str(split[1]),
+        headers: move headers,
+        body: move body
+    }
+    return a.dispatch(move req)
+}

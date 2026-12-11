@@ -1,0 +1,184 @@
+package http
+
+pub struct Header {
+    pub name: string,
+    pub value: string
+}
+
+pub struct Param {
+    pub key: string,
+    pub value: string
+}
+
+pub struct Request {
+    pub method: Method,
+    pub path: string,
+    pub raw_query: string,
+    pub headers: []Header,
+    pub body: string
+}
+
+pub struct Response {
+    pub status: i32,
+    pub content_type: string,
+    pub headers: []Header,
+    pub body: string
+}
+
+pub fn clone_str(view s: string) -> string {
+    return f"{s}"
+}
+
+pub fn ascii_lower(view s: string) -> string {
+    let mut sb = StringBuilder.new(s.len)
+    let mut i = 0
+    while i < s.len {
+        let b = s[i]as i32
+        if b >= 65 && b <= 90 {
+            sb.append_char(b + 32)
+        } else {
+            sb.append_char(b)
+        }
+        i += 1
+    }
+    return sb.to_string()
+}
+
+pub fn new_request(method: Method, path: string, body: string) -> Request {
+    return Request {
+        method: move method,
+        path: move path,
+        raw_query: "",
+        headers: []Header {},
+        body: move body
+    }
+}
+
+pub fn(mut r Request) set_header(name: string, value: string) {
+    r.headers.push(Header { name: move name, value: move value })
+}
+
+pub fn(view r Request) get_header(view name: string) -> string? {
+    let want = ascii_lower(name)
+    let mut i = 0
+    while i < r.headers.len {
+        if ascii_lower(r.headers[i].name) == want {
+            return clone_str(r.headers[i].value)
+        }
+        i += 1
+    }
+    return none
+}
+
+pub fn new_response(status: i32, content_type: string, body: string) -> Response {
+    return Response {
+        status: status,
+        content_type: move content_type,
+        headers: []Header {},
+        body: move body
+    }
+}
+
+pub fn(mut res Response) set_header(name: string, value: string) {
+    res.headers.push(Header { name: move name, value: move value })
+}
+
+pub fn clone_response(view res: Response) -> Response {
+    let mut headers = []Header {}
+    let mut i = 0
+    while i < res.headers.len {
+        headers.push(Header {
+            name: clone_str(res.headers[i].name),
+            value: clone_str(res.headers[i].value)
+    })
+        i += 1
+    }
+    return Response {
+        status: res.status,
+        content_type: clone_str(res.content_type),
+        headers: move headers,
+        body: clone_str(res.body)
+    }
+}
+
+pub fn status_text(code: i32) -> string {
+    if code == 200 { return "OK" }
+    if code == 201 { return "Created" }
+    if code == 204 { return "No Content" }
+    if code == 302 { return "Found" }
+    if code == 303 { return "See Other" }
+    if code == 400 { return "Bad Request" }
+    if code == 401 { return "Unauthorized" }
+    if code == 403 { return "Forbidden" }
+    if code == 404 { return "Not Found" }
+    if code == 405 { return "Method Not Allowed" }
+    if code == 422 { return "Unprocessable Entity" }
+    if code == 500 { return "Internal Server Error" }
+    return "OK"
+}
+
+pub fn text(status: i32, body: string) -> Response {
+    return new_response(status, "text/plain; charset=utf-8", move body)
+}
+
+pub fn html(status: i32, body: string) -> Response {
+    return new_response(status, "text/html; charset=utf-8", move body)
+}
+
+pub fn json_raw(status: i32, body: string) -> Response {
+    return new_response(status, "application/json; charset=utf-8", move body)
+}
+
+pub fn ok(body: string) -> Response {
+    return text(200, move body)
+}
+
+pub fn created(body: string) -> Response {
+    return json_raw(201, move body)
+}
+
+pub fn no_content() -> Response {
+    return text(204, "")
+}
+
+pub fn redirect(location: string) -> Response {
+    let mut res = text(303, "")
+    res.set_header("Location", move location)
+    return res
+}
+
+// json_error builds {"error":"msg"} without relying on nested f-string braces.
+
+pub fn json_error(msg: string) -> string {
+    let mut sb = StringBuilder.new(msg.len + 16)
+    sb.append_char(123)
+    sb.append_char(34)
+    sb.append_str("error")
+    sb.append_char(34)
+    sb.append_char(58)
+    sb.append_char(34)
+    sb.append_str(clone_str(msg))
+    sb.append_char(34)
+    sb.append_char(125)
+    return sb.to_string()
+}
+
+pub fn bad_request(msg: string) -> Response {
+    return json_raw(400, json_error(msg))
+}
+
+pub fn unauthorized(msg: string) -> Response {
+    return json_raw(401, json_error(msg))
+}
+
+pub fn not_found(msg: string) -> Response {
+    return json_raw(404, json_error(msg))
+}
+
+pub fn method_not_allowed() -> Response {
+    return json_raw(405, json_error("method not allowed"))
+}
+
+pub fn internal_error(msg: string) -> Response {
+    return json_raw(500, json_error(msg))
+}

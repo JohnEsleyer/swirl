@@ -1,0 +1,192 @@
+package app
+
+import "../http" as http
+import "../router" as router
+import "std/io" as io
+import "std/strings" as str
+
+pub struct App[H, M] {
+    pub routes: []router::Route[H],
+    pub middlewares: []M
+}
+
+pub fn new[H, M]() -> App[H, M] {
+    return App[H, M] {
+        routes: []router::Route[H] {},
+        middlewares: []M {}
+    }
+}
+
+pub fn(mut a App[H, M]) use_middleware(mw: M) {
+    a.middlewares.push(move mw)
+}
+
+pub fn(mut a App[H, M]) route(method: http::Method, pattern: string, handler: H) {
+    a.routes.push(router::Route[H] {
+        method: move method,
+        pattern: move pattern,
+        handler: move handler
+})
+}
+
+pub fn(mut a App[H, M]) get(pattern: string, handler: H) {
+    a.route(http::Method.Get, move pattern, move handler)
+}
+
+pub fn(mut a App[H, M]) post(pattern: string, handler: H) {
+    a.route(http::Method.Post, move pattern, move handler)
+}
+
+pub fn(mut a App[H, M]) put(pattern: string, handler: H) {
+    a.route(http::Method.Put, move pattern, move handler)
+}
+
+pub fn(mut a App[H, M]) patch(pattern: string, handler: H) {
+    a.route(http::Method.Patch, move pattern, move handler)
+}
+
+pub fn(mut a App[H, M]) delete(pattern: string, handler: H) {
+    a.route(http::Method.Delete, move pattern, move handler)
+}
+
+pub fn(mut a App[H, M]) dispatch(req: http::Request) -> http::Response {
+    let m = router::match_route[H](a.routes, req.method, req.path)
+
+    // Copy the scalar match fields before the params slice is moved into ctx.
+    let found = m.found
+    let method_allowed = m.method_allowed
+    let route_idx = m.route_idx
+    let mut ctx = router::context_new(move req, m.params)
+
+    // Run `before` middleware hooks; record how many executed for reverse `after`.
+    let mut ran_count = 0
+    let mut res = http::ok("")
+    let mut short_circuited = false
+
+    let mut i = 0
+    while i < a.middlewares.len {
+        if let early = a.middlewares[i].before(mut ctx) {
+            res = move early
+            short_circuited = true
+            ran_count = i + 1
+            break
+        }
+        ran_count = i + 1
+        i += 1
+    }
+
+    if!short_circuited {
+        if found {
+            res = a.routes[route_idx].handler.handle(mut ctx)
+        } else if!method_allowed {
+            res = http::method_not_allowed()
+        } else {
+            res = http::not_found(f"route not found: {ctx.req.path}")
+        }
+    }
+
+    // Run `after` middleware hooks in reverse onion order.
+    let mut j = ran_count - 1
+    while j >= 0 {
+        res = a.middlewares[j].after(ctx, res)
+        j -= 1
+    }
+
+    return res
+}
+
+pub fn(mut a App[H, M]) handle_raw_http(view raw_req: string) -> string {
+    let req_res = http::parse_request(raw_req)
+    if let req = req_res {
+        let res = a.dispatch(move req)
+        return http::serialize_response(res)
+    }
+    return http::serialize_response(http::bad_request("malformed HTTP/1.1 request"))
+}
+
+// parse_content_length parses a non-negative decimal Content-Length value.
+
+fn parse_content_length(view s: string) -> i32 {
+    let mut n = 0
+    let mut i = 0
+    while i < s.len {
+        let c = s[i]as i32
+        if c < 48 || c > 57 {
+            return 0
+        }
+        n = n * 10 + (c - 48)
+        i += 1
+    }
+    return n
+}
+
+// read_wire_request reads one HTTP/1.1 message (headers + Content-Length body).
+// It returns an optional string: none means stdin reached EOF.
+
+fn read_wire_request(mut reader: io::BufReader) -> string? {
+    let mut raw_sb = StringBuilder.new(512)
+    let mut content_len = 0
+    let mut got_head = false
+
+    while true {
+        let line_res = reader.read_line()
+        if let line = line_res {
+            got_head = true
+            if line.len == 0 {
+                break
+            }
+            let lower = http::ascii_lower(line)
+            if str::str_starts_with(move lower, "content-length:") {
+                let colon = str::str_index_of(http::clone_str(line), ":")
+                if colon >= 0 {
+                    let len_str = str::str_trim(http::clone_str(line[colon + 1: line.len]))
+                    content_len = parse_content_length(len_str)
+                }
+            }
+            raw_sb.append_str(move line)
+            raw_sb.append_str("\r\n")
+        } else {
+            break
+        }
+    }
+
+    if!got_head {
+        return none
+    }
+
+    raw_sb.append_str("\r\n")
+    let mut read_idx = 0
+    while read_idx < content_len {
+        let b = reader.read_byte() or_else-1
+        if b < 0 {
+            break
+        }
+        raw_sb.append_char(b)
+        read_idx += 1
+    }
+    return raw_sb.to_string()
+}
+
+// serve_http_stdio runs a line/Content-Length HTTP/1.1 loop over WASI stdin/stdout.
+// The `last_seen` assignment is an explicit escape marker: it prevents the
+// compiler from inferring a per-iteration arena around the loop, which would
+// otherwise reject mutation of the long-lived reader and App.
+
+pub fn(mut a App[H, M]) serve_http_stdio() -> bool ! string {
+    let stdin = io::io_stdin()
+    let stdout = io::io_stdout()
+    let mut reader = io::buf_reader_new(stdin.fd)
+    let mut last_seen = ""
+
+    while true {
+        last_seen = ""
+        let wire = read_wire_request(mut reader) or_else ""
+        if wire.len == 0 {
+            break
+        }
+        let wire_res = a.handle_raw_http(wire)
+        stdout.write_string(move wire_res)?
+        stdout.flush()?
+    }
+    return true
+}

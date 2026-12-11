@@ -1,0 +1,184 @@
+package main
+
+import "github.com/JohnEsleyer/swirl/http" as http
+import "github.com/JohnEsleyer/swirl/router" as router
+import "github.com/JohnEsleyer/swirl/middleware"
+import "github.com/JohnEsleyer/swirl/model" as model
+import "github.com/JohnEsleyer/swirl/view" as views
+import "github.com/JohnEsleyer/swirl/controller" as ctrl
+import "github.com/JohnEsleyer/swirl/app" as app
+import "github.com/JohnEsleyer/swirl/json" as json
+
+// ---------------------------------------------------------------------------
+// MODEL
+// ---------------------------------------------------------------------------
+
+pub struct Todo {
+    pub id: i32,
+    pub title: string,
+    pub done: bool
+}
+
+pub fn(view t Todo) validate() -> model::ValidationErrors {
+    let mut errs = model::validation_new()
+    errs.require_non_empty("title", t.title)
+    errs.max_len("title", t.title, 80)
+    return errs
+}
+
+pub fn(view t Todo) to_json() -> json::Value {
+    let mut fields = []json::Entry {}
+    fields.push(json::Entry { key: "id", val: json::int_value(t.id as i64) })
+    fields.push(json::Entry { key: "title", val: json::str_value(http::clone_str(t.title)) })
+    fields.push(json::Entry { key: "done", val: json::bool_val(t.done) })
+    return json::object(move fields)
+}
+
+// ---------------------------------------------------------------------------
+// VIEW TEMPLATES
+// ---------------------------------------------------------------------------
+
+fn layout_html() -> string {
+    return "<!doctype html><html><head><title>{{title}}</title></head><body><h1>{{title}}</h1><main>{{{content}}}</main></body></html>"
+}
+
+fn index_html() -> string {
+    return "<p>Total Todos: <strong>{{count}}</strong></p><ul>{{{items}}}</ul>"
+}
+
+// ---------------------------------------------------------------------------
+// MIDDLEWARE PIPELINE
+// ---------------------------------------------------------------------------
+// Ube cannot store trait objects in slices/struct fields, so the example
+// composes its middleware in a tagged enum and still implements the
+// router::Middleware trait for dynamic-style matching.
+
+pub enum AppMiddleware {
+    Logged(middleware::Logger),
+    Cors(middleware::Cors),
+    Security(middleware::SecurityHeaders),
+    Auth(middleware::BearerAuth)
+}
+
+pub fn(view m AppMiddleware) before(mut ctx: router::Context) -> http::Response? {
+    match m {
+        Logged(l) => { return l.before(mut ctx) }
+        Cors(c) => { return c.before(mut ctx) }
+        Security(s) => { return s.before(mut ctx) }
+        Auth(b) => { return b.before(mut ctx) }
+    }
+}
+
+pub fn(view m AppMiddleware) after(view ctx: router::Context, view res: http::Response) -> http::Response {
+    match m {
+        Logged(l) => { return l.after(ctx, res) }
+        Cors(c) => { return c.after(ctx, res) }
+        Security(s) => { return s.after(ctx, res) }
+        Auth(b) => { return b.after(ctx, res) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CONTROLLER
+// ---------------------------------------------------------------------------
+
+pub enum TodoAction {
+    HtmlIndex,
+    ApiList,
+    ApiCreate,
+    AdminStats
+}
+
+pub struct TodoController {
+    pub action: TodoAction,
+    pub items: []Todo
+}
+
+pub fn(c TodoController) handle(mut ctx: router::Context) -> http::Response {
+    match c.action {
+        HtmlIndex => {
+            let mut list_sb = StringBuilder.new(128)
+            let mut i = 0
+            while i < c.items.len {
+                let safe_title = views::escape_html(c.items[i].title)
+                let mark = if c.items[i].done { "[x]" } else { "[ ]" }
+                list_sb.append_str(f"<li>{mark} #{c.items[i].id}: {safe_title}</li>")
+                i += 1
+            }
+            let mut data = views::data_new()
+            data.set("title", "Swirl Todo MVC")
+            data.set("count", f"{c.items.len}")
+            data.set("items", list_sb.to_string())
+            return ctrl::render_layout(layout_html(), index_html(), mut data)
+        }
+        ApiList => {
+            let mut arr = []json::Value {}
+            let mut i = 0
+            while i < c.items.len {
+                arr.push(c.items[i].to_json())
+                i += 1
+            }
+            let mut root = []json::Entry {}
+            root.push(json::Entry { key: "todos", val: json::array(move arr) })
+            return ctrl::ok_json(json::object(move root))
+        }
+        ApiCreate => {
+            let parsed = ctx.json()
+            if let doc = parsed {
+                let title_res = ctrl::json_field_str(doc, "title")
+                if let title = title_res {
+                    let candidate = Todo {
+                        id: c.items.len + 1,
+                        title: move title,
+                        done: false
+                    }
+                    let errs = candidate.validate()
+                    if!errs.is_valid() {
+                        return ctrl::validation_failed(errs)
+                    }
+                    return ctrl::created_json(candidate.to_json())
+                } else {
+                    return http::bad_request("missing 'title' string field")
+                }
+            } else {
+                return http::bad_request("invalid JSON payload")
+            }
+        }
+        AdminStats => {
+            let who = ctx.local("authenticated") or_else "false"
+            let mut root = []json::Entry {}
+            root.push(json::Entry { key: "authenticated", val: json::str_value(move who) })
+            root.push(json::Entry { key: "total", val: json::int_value(c.items.len as i64) })
+            return ctrl::ok_json(json::object(move root))
+        }
+    }
+}
+
+fn seed_todos() -> []Todo {
+    let mut todos = []Todo {}
+    todos.push(Todo { id: 1, title: "Design Swirl MVC", done: true })
+    todos.push(Todo { id: 2, title: "Ship WASI 0.2 Component", done: false })
+    return todos
+}
+
+pub fn build_app() -> app::App[TodoController, AppMiddleware] {
+    let mut web = app::new[TodoController, AppMiddleware]()
+    web.use_middleware(AppMiddleware.Logged(middleware::logger("swirl")))
+    web.use_middleware(AppMiddleware.Cors(middleware::cors_default()))
+    web.use_middleware(AppMiddleware.Security(middleware::security_headers()))
+    web.use_middleware(AppMiddleware.Auth(middleware::bearer_auth("/api/admin", "secret-ube-token")))
+
+    web.get("/", TodoController { action: TodoAction.HtmlIndex, items: seed_todos() })
+    web.get("/api/todos", TodoController { action: TodoAction.ApiList, items: seed_todos() })
+    web.post("/api/todos", TodoController { action: TodoAction.ApiCreate, items: seed_todos() })
+    web.get("/api/admin/stats", TodoController { action: TodoAction.AdminStats, items: seed_todos() })
+    return web
+}
+
+fn main() {
+    let mut web = build_app()
+
+    // Demonstrate raw HTTP/1.1 wire dispatch.
+    let raw_req = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    println(web.handle_raw_http(raw_req))
+}

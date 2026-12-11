@@ -1,0 +1,127 @@
+package views
+
+import "../http" as http
+import "std/fs" as fs
+
+pub struct ViewVar {
+    pub key: string,
+    pub val: string
+}
+
+pub struct ViewData {
+    pub vars: []ViewVar
+}
+
+pub fn data_new() -> ViewData {
+    return ViewData { vars: []ViewVar {} }
+}
+
+pub fn(mut d ViewData) set(key: string, val: string) {
+    let mut i = 0
+    while i < d.vars.len {
+        if d.vars[i].key == key {
+            d.vars[i].val = http::clone_str(val)
+            return
+        }
+        i += 1
+    }
+    d.vars.push(ViewVar { key: move key, val: move val })
+}
+
+pub fn(view d ViewData) lookup(view key: string) -> string? {
+    let mut i = 0
+    while i < d.vars.len {
+        if d.vars[i].key == key {
+            return http::clone_str(d.vars[i].val)
+        }
+        i += 1
+    }
+    return none
+}
+
+pub fn escape_html(view input: string) -> string {
+    let mut sb = StringBuilder.new(input.len)
+    let mut i = 0
+    while i < input.len {
+        let c = input[i]as i32
+        if c == 38 { // '&'
+            sb.append_str("&amp;")
+        } else if c == 60 { // '<'
+            sb.append_str("&lt;")
+        } else if c == 62 { // '>'
+            sb.append_str("&gt;")
+        } else if c == 34 { // '"'
+            sb.append_str("&quot;")
+        } else if c == 39 { // '\''
+            sb.append_str("&#39;")
+        } else {
+            sb.append_char(c)
+        }
+        i += 1
+    }
+    return sb.to_string()
+}
+
+fn find_close(view s: string, start: i32, view delim: string) -> i32 {
+    let limit = s.len - delim.len
+    let mut i = start
+    while i <= limit {
+        if s[i: i + delim.len] == delim {
+            return i
+        }
+        i += 1
+    }
+    return-1
+}
+
+// render_template interpolates {{key}} (HTML-escaped) and {{{key}}} (raw HTML).
+
+pub fn render_template(view tmpl: string, view data: ViewData) -> string {
+    let mut sb = StringBuilder.new(tmpl.len + 64)
+    let mut i = 0
+    while i < tmpl.len {
+        // Raw triple-brace {{{key}}}
+        // The bounds guard is a separate statement because Ube evaluates all
+        // operands of `&&`; combining the guard with the indexed reads would
+        // still evaluate the reads when i is near the end of the template.
+        if i + 2 < tmpl.len {
+            if tmpl[i] == 123 && tmpl[i + 1] == 123 && tmpl[i + 2] == 123 {
+                let end_idx = find_close(tmpl, i + 3, "}}}")
+                if end_idx >= 0 {
+                    let key = tmpl[i + 3: end_idx]
+                    let val = data.lookup(key) or_else ""
+                    sb.append_str(move val)
+                    i = end_idx + 3
+                    continue
+                }
+            }
+        }
+        // Escaped double-brace {{key}}
+        if i + 1 < tmpl.len {
+            if tmpl[i] == 123 && tmpl[i + 1] == 123 {
+                let end_idx = find_close(tmpl, i + 2, "}}")
+                if end_idx >= 0 {
+                    let key = tmpl[i + 2: end_idx]
+                    let val = data.lookup(key) or_else ""
+                    sb.append_str(escape_html(val))
+                    i = end_idx + 2
+                    continue
+                }
+            }
+        }
+        sb.append_char(tmpl[i]as i32)
+        i += 1
+    }
+    return sb.to_string()
+}
+
+pub fn render_with_layout(view layout: string, view content_tmpl: string, mut data: ViewData) -> string {
+    let inner = render_template(content_tmpl, data)
+    data.set("content", move inner)
+    return render_template(layout, data)
+}
+
+pub fn render_file(path: string, view data: ViewData) -> string ! string {
+    let tmpl = fs::read_to_string(move path)?
+    return render_template(tmpl, data)
+}

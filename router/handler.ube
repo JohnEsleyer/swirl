@@ -1,0 +1,121 @@
+package router
+
+import "../http" as http
+import "std/strings" as str
+
+pub trait Handler {
+    fn handle(mut ctx: Context) -> http::Response
+}
+
+pub trait Middleware {
+    fn before(mut ctx: Context) -> http::Response?
+    fn after(view ctx: Context, view res: http::Response) -> http::Response
+}
+
+pub struct Route[H] {
+    pub method: http::Method,
+    pub pattern: string,
+    pub handler: H
+}
+
+pub struct RouteMatch {
+    pub found: bool,
+    pub method_allowed: bool,
+    pub route_idx: i32,
+    pub params: []http::Param
+}
+
+struct PatternMatch {
+    pub found:  bool,
+    pub params: []http::Param
+}
+
+fn split_segments(view path: string) -> []string {
+    let mut segs = []string {}
+    let raw = str::str_split(http::clone_str(path), "/")
+    let mut i = 0
+    while i < raw.len {
+        if raw[i].len > 0 {
+            segs.push(http::clone_str(raw[i]))
+        }
+        i += 1
+    }
+    return segs
+}
+
+fn match_pattern(view pattern: string, view path: string) -> PatternMatch {
+    let pat_segs = split_segments(pattern)
+    let path_segs = split_segments(path)
+    let mut params = []http::Param {}
+
+    let mut i = 0
+    while i < pat_segs.len {
+        let p = http::clone_str(pat_segs[i])
+        // Wildcard tail: *rest captures the remainder of the path.
+        if p.len > 0 {
+            if p[0] == 42 {
+                let key = if p.len > 1 { http::clone_str(p[1: p.len]) } else { "wildcard" }
+                let mut sb = StringBuilder.new(32)
+                let mut j = i
+                while j < path_segs.len {
+                    if j > i { sb.append_char(47) }
+                    sb.append_str(http::clone_str(path_segs[j]))
+                    j += 1
+                }
+                params.push(http::Param { key: move key, value: sb.to_string() })
+                return PatternMatch { found: true, params: promote(params) }
+            }
+        }
+
+        if i >= path_segs.len {
+            return PatternMatch { found: false, params: []http::Param {} }
+        }
+
+        let actual = http::clone_str(path_segs[i])
+        let mut matched_param = false
+        if p.len > 0 {
+            if p[0] == 58 { // ':' named parameter
+                let key = http::clone_str(p[1: p.len])
+                params.push(http::Param { key: move key, value: http::url_decode(actual) })
+                matched_param = true
+            }
+        }
+        if!matched_param {
+            if p != actual {
+                return PatternMatch { found: false, params: []http::Param {} }
+            }
+        }
+        i += 1
+    }
+
+    if i != path_segs.len {
+        return PatternMatch { found: false, params: []http::Param {} }
+    }
+    return PatternMatch { found: true, params: promote(params) }
+}
+
+pub fn match_route[H](view routes: []Route[H], method: http::Method, view path: string) -> RouteMatch {
+    let mut path_matched_other_method = false
+    let mut i = 0
+    while i < routes.len {
+        let pm = match_pattern(routes[i].pattern, path)
+        if pm.found {
+            if http::method_eq(routes[i].method, method) {
+                return RouteMatch {
+                    found: true,
+                    method_allowed: true,
+                    route_idx: i,
+                    params: promote(pm.params)
+                }
+            }
+            path_matched_other_method = true
+        }
+        i += 1
+    }
+    return RouteMatch {
+        found: false,
+        method_allowed:!path_matched_other_method,
+        route_idx:-1,
+        params: []http::Param {}
+    }
+}

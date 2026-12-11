@@ -1,0 +1,47 @@
+package router
+
+import "../http" as http
+
+struct DummyHandler {
+    tag: string
+}
+
+fn(h DummyHandler) handle(mut ctx: Context) -> http::Response {
+    let id = ctx.param("id") or_else "none"
+    return http::ok(f"{h.tag}:{id}")
+}
+
+fn assert_true(cond: bool, view msg: string) {
+    if!cond {
+        println(f"ASSERTION FAILED: {msg}")
+        exit_process(1)
+    }
+}
+
+pub fn test_exact_and_param_routes() {
+    let mut routes = []Route[DummyHandler] {}
+    routes.push(Route[DummyHandler] { method: http::Method.Get, pattern: "/todos", handler: DummyHandler { tag: "list" } })
+    routes.push(Route[DummyHandler] { method: http::Method.Get, pattern: "/todos/:id", handler: DummyHandler { tag: "show" } })
+    routes.push(Route[DummyHandler] { method: http::Method.Post, pattern: "/todos", handler: DummyHandler { tag: "create" } })
+
+    let m1 = match_route[DummyHandler](routes, http::Method.Get, "/todos/42")
+    assert_true(m1.found, "should match /todos/:id")
+    assert_true(m1.route_idx == 1, "should select route 1")
+    assert_true(m1.params.len == 1 && m1.params[0].value == "42", "should capture id=42")
+
+    let m2 = match_route[DummyHandler](routes, http::Method.Delete, "/todos/42")
+    assert_true(!m2.found &&!m2.method_allowed, "should detect 405 Method Not Allowed")
+
+    let m3 = match_route[DummyHandler](routes, http::Method.Get, "/missing")
+    assert_true(!m3.found && m3.method_allowed, "should report 404 Not Found")
+}
+
+pub fn test_wildcard_route() {
+    let mut routes = []Route[DummyHandler] {}
+    routes.push(Route[DummyHandler] { method: http::Method.Get, pattern: "/assets/*filepath", handler: DummyHandler { tag: "static" } })
+
+    let m = match_route[DummyHandler](routes, http::Method.Get, "/assets/css/app.css")
+    assert_true(m.found, "wildcard route should match nested paths")
+    assert_true(m.params[0].key == "filepath", "wildcard key should be filepath")
+    assert_true(m.params[0].value == "css/app.css", "wildcard value should capture remainder")
+}
